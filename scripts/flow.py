@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate images / videos in Google Flow with your own Google AI subscription, from the terminal or an agent.
 
-How it works (details in README.md): OpenCLI drives your signed-in Chrome, in its own window.
+How it works: OpenCLI drives your signed-in Chrome, in its own window.
   1. The model list, prices, prompt-box settings, results, downloads and the balance come from Flow's own page
      API (_flowrpc.py), called from inside the Flow page.
   2. Submitting types into Flow's prompt box and presses Enter once, so Flow produces the reCAPTCHA token itself.
