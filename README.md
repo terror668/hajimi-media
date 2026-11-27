@@ -6,14 +6,21 @@
 
 ## 安装
 
-把下面这段话发给你的 Agent，它会自己装好：
+> **必须装 OpenCLI 的 Chrome 扩展。** skill 靠它借用你已经登录的 Chrome。这一步要你自己在浏览器里点，Agent 替你装不了：
+> - 在 [Chrome 应用商店](https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk) 搜 **OpenCLI**，点「添加至 Chrome」。
+> - 装在你登录会员 Google 账号的那个 Chrome 配置文件里。
+> - 装完打开 `chrome://extensions`，确认它是启用状态。
+> - 有多个 Chrome 配置都装了这个扩展的话，运行 `opencli profile list` 看连着哪几个，再 `export OPENCLI_PROFILE=<名字>` 锁定登录会员账号的那个。这样那个配置断开时会直接报错，不会悄悄换到别的账号。`opencli profile use` 只是偏好，断开后可能回退。
+> - 应用商店打不开的话，到 [OpenCLI Releases](https://github.com/jackwener/opencli/releases) 下载 `opencli-extension-v*.zip` 并解压，在 `chrome://extensions` 打开「开发者模式」→「加载已解压的扩展程序」。
+
+其余的，把下面这段话发给你的 Agent，它会自己装好：
 
 ```text
 帮我安装 hajimi-media 这个 skill：
 1. 把 https://github.com/terror668/hajimi-media 克隆到 skills 目录（Claude Code 是 ~/.claude/skills/hajimi-media；其他 Agent 放任意位置，读里面的 SKILL.md 就会用）。
-2. 检查依赖：Python 3.9+、curl、OpenCLI（npm i -g @jackwener/opencli）和它的 Chrome 扩展。缺什么就装上或者告诉我怎么装，最后运行 opencli doctor，确认没有报错。
+2. 检查依赖：Python 3.9+、curl、OpenCLI 命令行（npm i -g @jackwener/opencli）。OpenCLI 的 Chrome 扩展要我自己装，你提醒我去 Chrome 应用商店搜 OpenCLI 安装并启用。缺什么就装上或者告诉我怎么装，最后运行 opencli doctor，确认扩展已连上、没有报错。
 3. 提醒我在 Chrome 里用 Google AI Pro / Ultra 会员账号登录 https://flow.google.com ，新建一个项目，把项目地址设成环境变量 FLOW_PROJECT。
-4. 运行 python3 scripts/flow.py credits，能读到 Flow 剩余点数就算装好了。
+4. 运行 python3 scripts/flow.py credits，能读到 Flow 剩余点数，并且我确认 Flow 页面右上角登录的是会员账号，就算装好了。
 ```
 
 ## 能做什么
@@ -40,6 +47,22 @@
 - 运行时别动「OpenCLI Browser」里的标签页，同一个账号也别并行跑。
 - 依赖 Flow 未公开的接口，Google 改版后可能失效。参考图、首尾帧只在中文界面测过，Flow Music 只在英文界面测过。
 - 上传的参考图会留在 Flow 项目里（标题以 `hajimi-` 开头），需要的话手动清理。
+
+## 已经在用别的浏览器工具？
+
+比如 Chrome DevTools MCP、Playwright MCP、Claude in Chrome：
+
+- **代替不了 OpenCLI**：脚本里每一步都是 `opencli browser` 命令，所以 OpenCLI 和它的扩展还是要装。
+- **可以共存**：
+  - Chrome DevTools MCP、Playwright MCP 默认打开自己的独立浏览器配置，不碰你日常的 Chrome。
+  - OpenCLI 扩展装在你日常登录会员账号的 Chrome 里就行。
+  - 跑 skill 的时候，别用别的工具操作同一个 Chrome 配置里的 Flow，哪个标签页都不行：Flow 的生成设置（模型、输出数量等）在同一个配置里是共享的，别处一改，脚本提交时就可能用上改过的设置。
+- **实在不想装 OpenCLI**：可以让 Agent 用你现有的浏览器工具手动操作 Flow。
+  - 步骤：打开项目 → 选图片或视频 → 输入提示词 → 回车 → 等生成完 → 下载时只选「原始尺寸」，不选放大之类的选项（可能扣点或要排队）。
+  - 这样就没有 skill 的保护了：提交前的报价检查、只认本次结果、自动下载。
+  - 生图前确认当前模型显示 0 点（比如 Nano Banana Pro）；生视频前看这个模型的单条报价，乘以输出数量算出总价，确认了再提交。
+  - 提交后等太久、不确定成没成，先去项目里找结果，别再按一次回车。
+  - 那个浏览器里也得登录会员账号。有的工具（比如 Chrome DevTools MCP）默认开独立的浏览器配置，要先在它打开的窗口里登录，个别情况下谷歌可能不让这种浏览器登录。
 
 ## 测试
 

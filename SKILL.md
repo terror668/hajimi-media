@@ -44,7 +44,10 @@ python3 scripts/music.py "提示词" -o out.m4a           # Flow Music，整首�
 
 ## 一次性准备
 
-1. 安装 [OpenCLI](https://github.com/jackwener/opencli) 和它的 Chrome 扩展，执行 `opencli doctor`，确认没有报错。
+1. 安装 [OpenCLI](https://github.com/jackwener/opencli)（`npm i -g @jackwener/opencli`），执行 `opencli doctor`，确认没有报错。
+   - **Chrome 扩展要使用者自己装**，Agent 装不了：[Chrome 应用商店搜 OpenCLI](https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk)，装在登录会员账号的那个 Chrome 配置文件里，并在 `chrome://extensions` 里启用。
+   - `opencli doctor` 报扩展没连上时，先提醒使用者装或启用扩展，再重试。
+   - 多个 Chrome 配置都连着扩展时，用 `opencli profile list` 找到登录会员账号的那个，`export OPENCLI_PROFILE=<名字>` 锁定（断开时直接报错；`opencli profile use` 只是偏好，断开后可能回退到别的配置）。`credits` 能读到余额只说明页面通了，不代表是对的账号，要请使用者确认 Flow 里登录的账号。
 2. 在 Chrome 里打开 https://flow.google.com 和 https://www.flowmusic.app ，用有会员的 Google 账号登录。
 3. 在 Flow 里新建一个项目，把项目地址填进环境变量（不填就用会话标签页当前所在的项目：上次停在哪个、或两次命令之间手动切到哪个就用哪个；新会话用首页第一个项目。想固定项目就一定要填）：
    ```bash
@@ -52,6 +55,16 @@ python3 scripts/music.py "提示词" -o out.m4a           # Flow Music，整首�
    export FLOW_SESSION="hajimi-media"   # OpenCLI 会话名，随意
    export FLOW_WINDOW="background"      # 默认；页面被挡住时脚本会等着窗口被切出来（FLOW_VISIBLE_WAIT，默认 90 秒）
    ```
+
+**使用者已经有别的浏览器工具**（Chrome DevTools MCP、Playwright MCP、Claude in Chrome 等）：
+- **代替不了 OpenCLI**：不要拿它们去跑这些脚本，脚本只认 `opencli browser`。照常让使用者装 OpenCLI 扩展。
+- **可以共存**：只是跑 skill 时，别用别的工具操作同一个 Chrome 配置里的 Flow，哪个标签页都不行。Flow 的生成设置在同一个配置里共享，别处改了模型或输出数量，会影响脚本这次提交。
+- **使用者明确不装 OpenCLI**：可以用现有工具手动走一遍 Flow。
+  - 步骤：打开项目 → 选图片 / 视频 → 输入提示词 → 回车 → 等生成完 → 从作品菜单下载原始尺寸（不要选放大 / 1080p / 4K 之类，可能扣点）。
+  - 先说清楚：没有提交前报价检查、结果核对和自动下载。
+  - 生图前确认当前图片模型显示 0 点；生视频前，按页面当前模型的单条报价乘以输出数量算出总点数，报给使用者，等确认后再按回车。
+  - 提交后超时或状态不明：先在项目里找结果，绝不再提交一次。
+  - 那个浏览器必须已经登录会员账号。用的是独立配置的工具（如 Chrome DevTools MCP 默认），要使用者先在里面登录。
 
 Flow 的中文、英文界面都支持（2026-11-26 实测文生图、文生视频）；参考图、首尾帧（上传）只在中文界面实测过。提示词中英文都行：Flow 会自己改写（中文会翻译成英文），脚本核对时用你输入的原文。Flow Music 只测过英文界面。
 
