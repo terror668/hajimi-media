@@ -200,10 +200,14 @@ def placed():
     return evaljs(f"""(() => {{
       const ready = (el) => !!el && !!el.querySelector('{SEL_CHIP}') &&
         !el.querySelector('{SEL_CHIP} [aria-busy=true]');
-      const frames = [...document.querySelectorAll('{SEL_FRAME}')];
-      const all = document.querySelectorAll('{SEL_CHIP}').length;
+      // 2026-11-29: grid tiles now show their ingredients with the same chip element, so count inside the prompt box only
+      let box = document.querySelector('{SEL_PROMPT}');
+      while (box && !box.querySelector('{SEL_ADD}, {SEL_FRAME}')) box = box.parentElement;
+      box = box || document;
+      const frames = [...box.querySelectorAll('{SEL_FRAME}')];
+      const all = box.querySelectorAll('{SEL_CHIP}').length;
       return {{refs: all - frames.filter((f) => f.querySelector('{SEL_CHIP}')).length,
-               start: ready(frames[0]), end: ready(frames[1]), busy: !!document.querySelector('{SEL_CHIP} [aria-busy=true]')}};
+               start: ready(frames[0]), end: ready(frames[1]), busy: !!box.querySelector('{SEL_CHIP} [aria-busy=true]')}};
     }})()""")
 
 
