@@ -14,8 +14,8 @@ import tempfile
 import time
 import uuid
 
-from _bridge import (HIDDEN_HINT, Deadline, PageHidden, ToolError, evaljs, find, mark_submitted, need_visible, ob, save, check_format, sniff,
-                     wait_download)
+from _bridge import (EGO, HIDDEN_HINT, Deadline, PageHidden, ToolError, evaljs, find, mark_submitted, need_visible, ob, save, check_format, sniff,
+                     click_download)
 
 SEL_TRIGGER = 'button.settings-trigger-button'
 SEL_PROMPT = 'div[role=textbox][contenteditable=true]'
@@ -126,7 +126,7 @@ def submit(prompt, still_ok):
 def download_image(media_id, out, overwrite):
     """tile ⋮ -> Download -> original size for the image tile showing media_id; returns (path, format, variant).
     The download is claimed only if Chrome's file name contains the media id prefix Flow puts there and the file
-    really is an image that finished after our click. Chrome's own copy stays in the downloads folder.
+    really is an image that finished after our click. With OpenCLI, Chrome's own copy stays in the downloads folder.
     Visibility is checked only when the menu does not open."""
     tile = f"[...document.querySelectorAll('flow-grid-tile-container')].find((t) => t.querySelector('img[data-media-id=\"{media_id}\"]'))"
     for _ in range(3):
@@ -168,11 +168,13 @@ def download_image(media_id, out, overwrite):
         ob('keys', 'Escape')
         raise ToolError('expected exactly one "original size" download option')
     variant = re.sub(r'\s+', ' ', original[0]['text']).strip()
-    since = time.time()
-    ob('click', SEL_MENUITEM, '--nth', original[0]['nth'])
-    src = wait_download(media_id[:8], since, Deadline(120), ('jpeg', 'png', 'webp'))
-    fmt = check_format(src, out, ('jpeg', 'png', 'webp'))
-    path = save(src, out, overwrite)
+    src = click_download(SEL_MENUITEM, original[0]['nth'], media_id[:8], ('jpeg', 'png', 'webp'))
+    try:
+        fmt = check_format(src, out, ('jpeg', 'png', 'webp'))
+        path = save(src, out, overwrite)
+    finally:
+        if EGO and os.path.isfile(src):
+            os.unlink(src)  # our own copy; Chrome's (opencli backend) stays in the downloads folder
     try:
         ob('keys', 'Escape')
     except ToolError:

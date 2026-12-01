@@ -1,6 +1,11 @@
 """Shared plumbing for flow.py and music.py.
 
-- ob() runs one OpenCLI browser command and returns its `data` (the only place that talks to OpenCLI).
+- ob() runs one browser command and returns its `data` (the only place that talks to the browser). Two backends,
+  same commands and answers (HAJIMI_BROWSER):
+    ego      ego lite (https://lite.ego.app): each command runs in an ego TaskSpace through `ego-browser nodejs`
+             and scripts/_ego.mjs, using OpenCLI's own page code. No extension, no extra window, no focus steal.
+    opencli  `opencli browser ... --session` through the OpenCLI Chrome extension.
+    auto     (default) ego when `ego-browser` is installed, else opencli.
 - session_lock() lets one command at a time drive a browser session.
 - check_output() / save() / download_url() validate the target before anything is generated and never
   replace an existing file unless asked to.
@@ -17,6 +22,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 try:
@@ -26,6 +32,12 @@ except ImportError:  # Windows (untested)
     import msvcrt
 
 SESSION = os.environ.get('FLOW_SESSION', 'hajimi-media')
+BACKEND = os.environ.get('HAJIMI_BROWSER', 'auto')
+if BACKEND not in ('ego', 'opencli'):
+    BACKEND = 'ego' if shutil.which('ego-browser') else 'opencli'
+EGO = BACKEND == 'ego'
+HERE = os.path.dirname(os.path.abspath(__file__))
+CACHE = os.path.join(os.path.expanduser('~'), '.cache', 'hajimi-media')
 # background: OpenCLI's own unfocused window. Pages in a minimized or covered window, or one in a macOS Space that
 # is not on screen, are "hidden", and Flow does not submit from a hidden page. foreground brings the window up.
 WINDOW = os.environ.get('FLOW_WINDOW', 'background')
@@ -43,7 +55,7 @@ class ToolError(Exception):
 
 class BridgeError(ToolError):
     def __init__(self, code, message=''):
-        super().__init__(f'opencli {code}' + (f': {message}' if message else ''))
+        super().__init__(f'{BACKEND} {code}' + (f': {message}' if message else ''))
         self.code = code
 
 
@@ -131,8 +143,130 @@ def _envelope(stdout):
     return env if isinstance(env, dict) and isinstance(env.get('ok'), bool) else None
 
 
+def _opencli_pkg():
+    """the installed @jackwener/opencli package (the ego backend imports its page code)"""
+    cands = [os.path.join(os.path.expanduser('~'), '.opencli', 'node_modules', '@jackwener', 'opencli')]
+    try:
+        root = subprocess.run(['npm', 'root', '-g'], capture_output=True, text=True, timeout=15).stdout.strip()
+        if root:
+            cands.append(os.path.join(root, '@jackwener', 'opencli'))
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    for c in cands:
+        if os.path.isfile(os.path.join(c, 'dist', 'src', 'browser', 'base-page.js')):
+            return os.path.realpath(c)
+    raise ToolError('OpenCLI is not installed (npm install -g @jackwener/opencli); the ego backend uses its page code')
+
+
+_PKG = None
+_SWEPT = False  # the first operation of each command closes this tool's idle ego spaces (_sweep_idle)
+IDLE_SECONDS = 30 * 60
+_TL = threading.local()
+
+
+def _held():
+    """lock fds this thread holds; its ego-browser children inherit them, so a killed parent does not free the lock
+    early. Per thread, so another thread's unrelated child never carries our lock."""
+    if not hasattr(_TL, 'fds'):
+        _TL.fds = []
+    return _TL.fds
+
+
+def _ob_ego(args, timeout):
+    """one operation in this session's ego TaskSpace (scripts/_ego.mjs); returns the same envelope as opencli"""
+    global _PKG
+    if _PKG is None:
+        _PKG = _opencli_pkg()
+    os.makedirs(CACHE, exist_ok=True)
+    fd, out = tempfile.mkstemp(prefix='ego-', suffix='.json', dir=CACHE)
+    os.close(fd)
+    req = {'args': [str(a) for a in args], 'session': SESSION, 'pkg': _PKG, 'out': out,
+           'state': os.path.join(CACHE, _session_file(SESSION) + '.ego-space.json')}
+    script = (f"const {{ main }} = await import({json.dumps('file://' + os.path.join(HERE, '_ego.mjs'))});\n"
+              f"await main({json.dumps(req)}, {{ taskSpace, listTaskSpaces }});\n")
+    try:
+        p = subprocess.run(['ego-browser', 'nodejs'], input=script, capture_output=True, text=True, pass_fds=tuple(_held()),
+                           timeout=max(5.0, timeout))
+        with open(out) as f:
+            text = f.read()
+    except FileNotFoundError:
+        raise ToolError('ego-browser not found: install ego lite (https://lite.ego.app), or set HAJIMI_BROWSER=opencli')
+    except subprocess.TimeoutExpired:
+        raise BridgeError('timeout', f'`{args[0]}` did not answer within {timeout:.0f}s')
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(out)
+    if not text:
+        # ego refused the script before it ran (not connected, policy, ...): pass on only its error code
+        m = re.search(r'\b(EGO_[A-Z_]+)\b', p.stderr or '')
+        raise BridgeError(m.group(1) if m else 'bad_output', f'`{args[0]}` exited {p.returncode} without an answer')
+    return text, p.returncode
+
+
+def _session_file(session):
+    return re.sub(r'[^\w.-]', '_', session)
+
+
+def _sweep_idle():
+    """close this tool's ego spaces whose session has not been used for IDLE_SECONDS. A session is only closed
+    while we hold its lock (session_lock): a session running a command holds its own lock throughout, so it is
+    skipped, and it cannot start using its space while we close it. The idle time is checked again under the lock."""
+    global _SWEPT
+    _SWEPT = True
+    if not fcntl:
+        return
+    mine = _session_file(SESSION)
+    for f in os.listdir(CACHE):
+        if not f.endswith('.ego-space.json') or f[:-len('.ego-space.json')] == mine:
+            continue
+        state = os.path.join(CACHE, f)
+        try:
+            if time.time() - os.stat(state).st_mtime < IDLE_SECONDS:
+                continue
+        except OSError:
+            continue
+        with open(os.path.join(CACHE, f[:-len('.ego-space.json')] + '.lock'), 'a+') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                continue  # that session is running a command right now
+            try:
+                if time.time() - os.stat(state).st_mtime < IDLE_SECONDS:
+                    continue
+                with open(state) as fh:
+                    space_id = json.load(fh).get('spaceId')
+                if isinstance(space_id, int):
+                    _held().append(lock.fileno())
+                    try:
+                        stdout, rc = _ob_ego(('close-space', space_id), 60)
+                    finally:
+                        _held().remove(lock.fileno())
+                    env = _envelope(stdout)
+                    if not (env and env.get('ok')) or rc != 0:
+                        continue  # try again next time
+                os.unlink(state)
+            except (OSError, ValueError, ToolError):
+                continue  # best effort
+
+
 def ob(*args, timeout=60):
-    """run `opencli browser <args> --session SESSION` and return `data`"""
+    """run one browser command (`opencli browser <args> --session SESSION`, or the same in ego) and return `data`"""
+    if EGO:
+        if not _SWEPT:
+            try:
+                _sweep_idle()
+            except Exception:  # never let housekeeping fail a command
+                pass
+        stdout, rc = _ob_ego(args, timeout)
+        env = _envelope(stdout)
+        if env is None:
+            raise BridgeError('bad_output', f'`{args[0]}` gave no JSON answer')
+        if not env['ok']:
+            err = env.get('error') if isinstance(env.get('error'), dict) else {}
+            raise BridgeError(re.sub(r'[^\w-]', '', str(err.get('code', 'error')))[:40], f'`{args[0]}` failed')
+        if rc != 0:  # same as the opencli branch: an answer with a failing exit is not trusted
+            raise BridgeError('exit', f'`{args[0]}` exited {rc}')
+        return env.get('data')
     cmd = ['opencli', 'browser', *[str(a) for a in args], '--session', SESSION]
     if args[0] == 'open':
         cmd += ['--window', WINDOW]
@@ -192,6 +326,8 @@ def ensure_visible():
     Space that is not on screen, or a sleeping / locked screen also hide the page; that we cannot fix from here."""
     if evaljs('(() => document.visibilityState)()') == 'visible':
         return True
+    if EGO:  # ego keeps a TaskSpace page rendered; hidden means the screen is asleep/locked or ego is minimized
+        return False
     here = evaljs('(() => location.href)()')
     tabs = ob('tab', 'list')
     tabs = [t for t in tabs if isinstance(t, dict)] if isinstance(tabs, list) else []
@@ -202,9 +338,12 @@ def ensure_visible():
     return evaljs('(() => document.visibilityState)()') == 'visible'
 
 
-HIDDEN_HINT = ('the page stayed hidden: its Chrome window is minimized, covered, in a Space/full-screen desktop '
-               'that is not on screen, or the screen is asleep/locked. Show the Chrome window that holds the '
-               '"OpenCLI Browser" tab group (a normal, non-full-screen window is best) and keep it uncovered')
+HIDDEN_HINT = (('the page stayed hidden: the screen is asleep/locked, or ego lite is minimized or hidden. Wake the '
+                'screen and un-minimize ego lite (it does not have to be in front)') if EGO else
+               ('the page stayed hidden: its Chrome window is minimized, covered, in a Space/full-screen desktop '
+                'that is not on screen, or the screen is asleep/locked. Show the Chrome window that holds the '
+                '"OpenCLI Browser" tab group (a normal, non-full-screen window is best) and keep it uncovered'))
+WHERE = 'ego lite (un-minimize it)' if EGO else 'the Chrome window that holds the "OpenCLI Browser" tab group'
 VISIBLE_WAIT = int(os.environ.get('FLOW_VISIBLE_WAIT', '90'))  # seconds to wait for a hidden page to be shown
 
 
@@ -225,8 +364,7 @@ def need_visible(what, seconds=None):
     if ensure_visible():
         return
     seconds = VISIBLE_WAIT if seconds is None else seconds
-    log(f'the Flow page is hidden; show the Chrome window that holds the "OpenCLI Browser" tab group '
-        f'(waiting up to {seconds}s, nothing is lost meanwhile)')
+    log(f'the Flow page is hidden; show {WHERE} (waiting up to {seconds}s, nothing is lost meanwhile)')
     end = time.time() + seconds
     while time.time() < end:
         time.sleep(2)
@@ -239,10 +377,9 @@ def need_visible(what, seconds=None):
 @contextlib.contextmanager
 def session_lock():
     """one command per OpenCLI session name: a second process exits before touching the page.
-    Sessions with different names still share the Chrome profile, including Flow's saved prompt-box settings."""
-    folder = os.path.join(os.path.expanduser('~'), '.cache', 'hajimi-media')
-    os.makedirs(folder, exist_ok=True)
-    f = open(os.path.join(folder, re.sub(r'[^\w.-]', '_', SESSION) + '.lock'), 'a+')
+    Sessions with different names still share the browser profile, including Flow's saved prompt-box settings."""
+    os.makedirs(CACHE, exist_ok=True)
+    f = open(os.path.join(CACHE, _session_file(SESSION) + '.lock'), 'a+')
     try:
         try:
             if fcntl:
@@ -252,9 +389,13 @@ def session_lock():
         except OSError:
             raise ToolError(f'another hajimi-media command is using session "{SESSION}"; '
                             'wait for it, or set FLOW_SESSION to a different name')
+        if fcntl:
+            _held().append(f.fileno())  # an ego-browser child still running after we are killed keeps holding it
         yield
     finally:
-        f.close()  # closing releases the lock
+        if fcntl and f.fileno() in _held():
+            _held().remove(f.fileno())
+        f.close()  # closing releases the lock (children that inherited it release it when they exit)
 
 
 # ---------- files ----------
@@ -396,6 +537,28 @@ def wait_download(pattern, since, deadline, formats):
             return f
         time.sleep(1)
     raise ToolError(f'the download did not arrive (looked for "{pattern}"); check Chrome\'s downloads')
+
+
+def click_download(css, nth, pattern, formats, seconds=120):
+    """click the nth match of css, which starts a browser download, and return the downloaded file's path.
+    The file is claimed only if its name contains `pattern` and it really is one of `formats`.
+    opencli: Chrome's own copy (it stays in the downloads folder). ego: a copy under ~/.cache/hajimi-media/downloads
+    that the caller may delete once it has saved it (ego hands a download only to a waiter armed before the click)."""
+    if not pattern:
+        raise ToolError('refusing to claim a download without a file name pattern')
+    if not EGO:
+        since = time.time()
+        ob('click', css, '--nth', nth)
+        return wait_download(pattern, since, Deadline(seconds), formats)
+    d = ob('click-download', css, os.path.join(CACHE, 'downloads'), '--nth', nth, '--timeout', int(seconds * 1000),
+           timeout=seconds + 30)
+    f = d.get('filename') if isinstance(d, dict) else None
+    if not isinstance(f, str) or not os.path.isfile(f):
+        raise ToolError('the download did not arrive')
+    if pattern not in str(d.get('suggested', '')) or sniff(f) not in formats:
+        os.unlink(f)
+        raise ToolError(f'an unexpected file was downloaded (looked for "{pattern}")')
+    return f
 
 
 # ---------- timing ----------

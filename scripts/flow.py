@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate images / videos in Google Flow with your own Google AI subscription, from the terminal or an agent.
 
-How it works: OpenCLI drives your signed-in Chrome, in its own window.
+How it works: ego lite (or OpenCLI's Chrome extension; HAJIMI_BROWSER) drives your signed-in browser.
   1. The model list, prices, prompt-box settings, results, downloads and the balance come from Flow's own page
      API (_flowrpc.py), called from inside the Flow page.
   2. Submitting types into Flow's prompt box and presses Enter once, so Flow produces the reCAPTCHA token itself.
@@ -20,10 +20,11 @@ usage:
                                                   # an error message whenever the run had confirmed it)
   flow.py fetch-image --nth 0 -o x.jpg            # or by position, 0 = newest image Flow made (uploads skipped)
 env:
-  FLOW_SESSION   OpenCLI session name (default hajimi-media)
+  FLOW_SESSION   session name: ego task space / OpenCLI session (default hajimi-media)
+  HAJIMI_BROWSER auto (default: ego if ego-browser is installed) / ego / opencli
   FLOW_PROJECT   Flow project URL, e.g. https://flow.google.com/project/<id> (default: the project the session's
                  tab is on, i.e. whichever project it was left on; a new session: first project on the home page)
-  FLOW_WINDOW    background (default) or foreground
+  FLOW_WINDOW    opencli only: background (default) or foreground
   FLOW_VISIBLE_WAIT  seconds to wait for a hidden Flow page to be shown before giving up (default 90)
 exit codes: 0 ok (one JSON line on stdout) · 1 failed, outcome known · 2 bad arguments ·
             3 submitted but outcome unknown: do NOT retry, look at the project or use fetch-* · 130 interrupted
@@ -60,7 +61,7 @@ def wait_prompt_bar():
         time.sleep(1.5)
         if find(ui.SEL_TRIGGER) and find(ui.SEL_PROMPT):
             return
-    raise ToolError('Flow prompt bar not found (signed out?): open https://flow.google.com in Chrome and sign in')
+    raise ToolError('Flow prompt bar not found (signed out?): open https://flow.google.com in the browser and sign in')
 
 
 def open_project():
@@ -81,7 +82,7 @@ def open_project():
         ob('open', HOME)
         time.sleep(4)
         if not find("a[href*='/project/']"):
-            raise ToolError('no Flow project found (signed out?): open https://flow.google.com in Chrome, sign in, '
+            raise ToolError('no Flow project found (signed out?): open https://flow.google.com in the browser, sign in, '
                             'create a project, or set FLOW_PROJECT')
         ob('click', "a[href*='/project/']", '--nth', 0)
     wait_prompt_bar()

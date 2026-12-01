@@ -44,22 +44,30 @@ python3 scripts/music.py "提示词" -o out.m4a           # Flow Music，整首�
 
 ## 一次性准备
 
-1. 安装 [OpenCLI](https://github.com/jackwener/opencli)（`npm i -g @jackwener/opencli`），执行 `opencli doctor`，确认没有报错。
-   - **Chrome 扩展要使用者自己装**，Agent 装不了：[Chrome 应用商店搜 OpenCLI](https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk)，装在登录会员账号的那个 Chrome 配置文件里，并在 `chrome://extensions` 里启用。
-   - `opencli doctor` 报扩展没连上时，先提醒使用者装或启用扩展，再重试。
-   - 多个 Chrome 配置都连着扩展时，用 `opencli profile list` 找到登录会员账号的那个，`export OPENCLI_PROFILE=<名字>` 锁定（断开时直接报错；`opencli profile use` 只是偏好，断开后可能回退到别的配置）。`credits` 能读到余额只说明页面通了，不代表是对的账号，要请使用者确认 Flow 里登录的账号。
-2. 在 Chrome 里打开 https://flow.google.com 和 https://www.flowmusic.app ，用有会员的 Google 账号登录。
+脚本有两种驱动浏览器的方式（环境变量 `HAJIMI_BROWSER`，默认 `auto`：装了 `ego-browser` 就用 ego，否则用 OpenCLI 扩展），命令、参数、输出和退出码完全一样：
+
+| 方式 | 说明 |
+|---|---|
+| **ego**（推荐） | [ego lite](https://lite.ego.app) 浏览器。每个会话名在 ego 里有一个任务空间，命令之间接着用同一个标签页；空闲超过 30 分钟的会自动关掉。不开新窗口、不抢焦点、没有「正在调试此浏览器」提示条，ego 不用在前台，只要别最小化 |
+| **opencli** | OpenCLI 的 Chrome 扩展，借用日常 Chrome，在「OpenCLI Browser」标签组里操作；Flow 页面要露在屏幕上 |
+
+1. 两种方式都要装 [OpenCLI](https://github.com/jackwener/opencli) 命令行（`npm i -g @jackwener/opencli`）：ego 方式也直接用它的页面操作代码。
+   - **ego 方式**：装 ego lite（`ego-browser` 能运行即可），在 ego 里用会员账号登录 Flow / Flow Music。ego 有多个配置时，用哪个由 ego 决定（本地的 agent 规则固定了某个配置时以规则为准），要在那个配置里登录。
+   - **opencli 方式**：执行 `opencli doctor`，确认没有报错。**Chrome 扩展要使用者自己装**，Agent 装不了：[Chrome 应用商店搜 OpenCLI](https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk)，装在登录会员账号的那个 Chrome 配置文件里，并在 `chrome://extensions` 里启用。`opencli doctor` 报扩展没连上时，先提醒使用者装或启用扩展，再重试。多个 Chrome 配置都连着扩展时，用 `opencli profile list` 找到登录会员账号的那个，`export OPENCLI_PROFILE=<名字>` 锁定（断开时直接报错；`opencli profile use` 只是偏好，断开后可能回退到别的配置）。
+   - `credits` 能读到余额只说明页面通了，不代表是对的账号，要请使用者确认 Flow 里登录的账号。
+2. 在所用的浏览器里打开 https://flow.google.com 和 https://www.flowmusic.app ，用有会员的 Google 账号登录。
 3. 在 Flow 里新建一个项目，把项目地址填进环境变量（不填就用会话标签页当前所在的项目：上次停在哪个、或两次命令之间手动切到哪个就用哪个；新会话用首页第一个项目。想固定项目就一定要填）：
    ```bash
    export FLOW_PROJECT="https://flow.google.com/project/<你的项目ID>"
-   export FLOW_SESSION="hajimi-media"   # OpenCLI 会话名，随意
-   export FLOW_WINDOW="background"      # 默认；页面被挡住时脚本会等着窗口被切出来（FLOW_VISIBLE_WAIT，默认 90 秒）
+   export FLOW_SESSION="hajimi-media"   # 会话名，随意（ego 任务空间 / OpenCLI 会话）
+   export HAJIMI_BROWSER="auto"         # auto（默认）/ ego / opencli
+   export FLOW_WINDOW="background"      # 仅 opencli；页面被挡住时脚本会等着窗口被切出来（FLOW_VISIBLE_WAIT，默认 90 秒）
    ```
 
 **使用者已经有别的浏览器工具**（Chrome DevTools MCP、Playwright MCP、Claude in Chrome 等）：
-- **代替不了 OpenCLI**：不要拿它们去跑这些脚本，脚本只认 `opencli browser`。照常让使用者装 OpenCLI 扩展。
-- **可以共存**：只是跑 skill 时，别用别的工具操作同一个 Chrome 配置里的 Flow，哪个标签页都不行。Flow 的生成设置在同一个配置里共享，别处改了模型或输出数量，会影响脚本这次提交。
-- **使用者明确不装 OpenCLI**：可以用现有工具手动走一遍 Flow。
+- **代替不了 ego / OpenCLI**：不要拿它们去跑这些脚本，脚本只认这两种方式。
+- **可以共存**：只是跑 skill 时，别用别的工具操作同一个浏览器配置里的 Flow，哪个标签页都不行。Flow 的生成设置在同一个配置里共享，别处改了模型或输出数量，会影响脚本这次提交。
+- **使用者明确两种都不装**：可以用现有工具手动走一遍 Flow。
   - 步骤：打开项目 → 选图片 / 视频 → 输入提示词 → 回车 → 等生成完 → 从作品菜单下载原始尺寸（不要选放大 / 1080p / 4K 之类，可能扣点）。
   - 先说清楚：没有提交前报价检查、结果核对和自动下载。
   - 生图前确认当前图片模型显示 0 点；生视频前，按页面当前模型的单条报价乘以输出数量算出总点数，报给使用者，等确认后再按回车。
@@ -76,7 +84,7 @@ Flow 的中文、英文界面都支持（2026-11-26 实测文生图、文生视�
 | `--aspect 9:16` | 画幅，默认 9:16。生图可选 16:9 / 4:3 / 1:1 / 3:4 / 9:16；生视频只有 16:9 / 9:16 |
 | `--model "Nano Banana Pro"` | 模型名，按 Flow 模型菜单里显示的文字填（不区分大小写，可以不带 🍌）。填错了，报错信息里会列出所有可用的名字 |
 | `--model "Veo 3.1 - Lite"` | 生视频默认用最便宜的 Lite；还有 `Veo 3.1 - Fast`（20 点）、`Veo 3.1 - Quality`（100 点） |
-| `--max-credits N` | 提交前的报价门槛，默认生图 0、生视频 10：按模型目录里所有会员档、所有变体的最高价比较，超过或读不懂价格就拒绝提交。它管的是提交前的报价，管不了服务端实际扣多少：脚本只按一次 Enter，但 OpenCLI 在原生按键报错时会改用页面事件再发一次，若第一次其实已送达，页面可能收到两次（退出码 3，按恢复流程处理） |
+| `--max-credits N` | 提交前的报价门槛，默认生图 0、生视频 10：按模型目录里所有会员档、所有变体的最高价比较，超过或读不懂价格就拒绝提交。它管的是提交前的报价，管不了服务端实际扣多少：脚本只按一次 Enter，但按键代码（OpenCLI 的，两种方式都用它）在原生按键报错时会改用页面事件再发一次，若第一次其实已送达，页面可能收到两次（退出码 3，按恢复流程处理） |
 | `--timeout 600` | 提交之后最多等多少秒。这是等待预算：最后一次页面读取可能让实际等待多出几十秒；那次读取若拿到了已确认属于这次的成品，照样保存并返回成功 |
 | `--ref 图片` | 仅生图（2026-11-27 中文界面实测）：参考图（JPEG / PNG / WebP），最多 3 张，重复写 `--ref`。角色一致靠它：把角色原图当参考图，提示词里写「the character from the reference image」 |
 | `--start 图片` / `--end 图片` | 仅生视频（2026-11-27 中文界面实测：只给首帧 3 次、首尾帧 1 次，都认领成功）：首帧 / 尾帧（JPEG / PNG / WebP），可以只给一个。做连续镜头时，下一段的首帧用上一段视频真实的最后一帧（例如 `ffmpeg -sseof -0.05 -i a.mp4 -frames:v 1 last.jpg`），不要重新生成 |
@@ -98,9 +106,9 @@ Flow 的中文、英文界面都支持（2026-11-26 实测文生图、文生视�
 
 ## 给 Agent 的规矩
 
-- 运行期间别动「OpenCLI Browser」标签组里的标签页，也别在别处往同一个 Flow 项目里生成；开跑前把这条转告使用者。核对和动作之间仍有一次浏览器往返，期间的人为操作可能导致退出 3（不会重复提交）。
+- 运行期间别动脚本的标签页（ego：名字以 `hajimi-media` 开头的任务空间；opencli：「OpenCLI Browser」标签组），也别在别处往同一个 Flow 项目里生成；开跑前把这条转告使用者。核对和动作之间仍有一次浏览器往返，期间的人为操作可能导致退出 3（不会重复提交）。
 - 一个会话名同一时间只能跑一个命令（有文件锁，第二个会直接报错）。批量任务按顺序一个个跑，别开多个会话名对同一个账号并行跑：它们共用 Flow 的输入框设置。
-- 日志出现 `the Flow page is hidden; show the Chrome window …`：页面被挡住了，脚本在原地等（默认 90 秒），不会刷新也不会重开。马上告诉使用者把放着「OpenCLI Browser」标签组的 Chrome 窗口切到前面，露出来它就接着做。等满了会报 `not submitted (safe to run again): the page stayed hidden`，说明什么都没提交、没扣点，窗口切出来后再跑即可。下载阶段出这个错时作品已生成，只按错误里的 `fetch-* --media-id` 取回。
+- 日志出现 `the Flow page is hidden; show …`：页面不可见，脚本在原地等（默认 90 秒），不会刷新也不会重开。ego 方式下多半是屏幕睡眠 / 锁屏或 ego 被最小化，请使用者唤醒屏幕、把 ego 恢复出来（不用放到前台）；opencli 方式请使用者把放着「OpenCLI Browser」标签组的 Chrome 窗口切到前面。露出来它就接着做。等满了会报 `not submitted (safe to run again): the page stayed hidden`，说明什么都没提交、没扣点，窗口切出来后再跑即可。下载阶段出这个错时作品已生成，只按错误里的 `fetch-* --media-id` 取回。
 - **退出码 3 一律不要重新生成**，避免重复扣点，恢复按上面退出码表分流：
   - `flow.py`：错误提示里给出了 `fetch-* --media-id <id>` 恢复命令的，作品已确认是这次的，（视频可以过几分钟）用这个 ID 和原来的 `-o` 取回；没给的，请使用者去 Flow 项目里确认是哪一件，再按它的 ID 取回。
   - `music.py`：提示里给了 `--session-url <地址>` 的，用它和原来的 `-o` 取回；没给的，请使用者在 Flow Music 里确认是哪个会话。音乐提示词不要以 `Generating ` 或 `Creating "` 开头：那样取回时会一直被当成「还在生成」，只能请使用者在会话里手动下载。

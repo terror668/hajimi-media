@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """EXPERIMENTAL: generate a song in Flow Music (flowmusic.app) with your Google AI subscription and download it.
 
-Same approach as flow.py: OpenCLI drives your signed-in Chrome in its own window.
+Same approach as flow.py: ego lite (or OpenCLI's Chrome extension) drives your signed-in browser.
 Flow Music is a chat with a "Producer": we send the prompt once (from a visible page only) and wait for the first
 finished song card of the new session.
 Download: every card links to /song/<id>, and Flow Music plays that song from a public object
@@ -16,8 +16,9 @@ usage:
 tips:
   write the prompt as mood + genre + tempo + instruments, and say "Instrumental only, no vocals" for BGM.
 env:
-  FLOW_SESSION   OpenCLI session name (default hajimi-media)
-  FLOW_WINDOW    background (default) or foreground
+  FLOW_SESSION   session name: ego task space / OpenCLI session (default hajimi-media)
+  HAJIMI_BROWSER auto (default: ego if ego-browser is installed) / ego / opencli
+  FLOW_WINDOW    opencli only: background (default) or foreground
   FLOW_VISIBLE_WAIT  seconds to wait for a hidden Flow page to be shown before giving up (default 90)
 exit codes: 0 ok (one JSON line on stdout) · 1 failed, outcome known · 2 bad arguments ·
             3 sent but outcome unknown: do NOT resend, open the session or use --session-url · 130 interrupted
@@ -81,7 +82,7 @@ def wait_box():
         time.sleep(1.5)
         if find(BOX):
             return
-    raise ToolError('Flow Music chat box not found (signed out? open https://www.flowmusic.app in Chrome and sign in)')
+    raise ToolError('Flow Music chat box not found (signed out? open https://www.flowmusic.app in the browser and sign in)')
 
 
 def shows_prompt(prompt, url):
@@ -98,7 +99,7 @@ def prepare(prompt):
     if current_url().split('?')[0].rstrip('/') != HOME.rstrip('/'):
         ob('open', HOME)  # a tab already on the start page is used as it is
     wait_box()
-    ob('fill', BOX, prompt)  # exact replacement, verified by OpenCLI
+    ob('fill', BOX, prompt)  # exact replacement, verified by OpenCLI's fill code
     if not same_text(state()['box'], prompt):
         raise ToolError('the chat box does not hold the prompt; nothing was sent')
     for i in range(40):  # the app arms "send" only after its debounced state has caught up with the text

@@ -16,6 +16,7 @@ import unittest
 from contextlib import redirect_stderr
 from unittest import mock
 
+os.environ['HAJIMI_BROWSER'] = 'opencli'  # the tests below mock OpenCLI's answers; the ego backend has its own tests
 SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts')
 sys.path.insert(0, SCRIPTS)
 import _bridge as bridge  # noqa: E402
@@ -27,7 +28,7 @@ _real_run = bridge.subprocess.run
 
 
 def _no_browser(cmd, *a, **kw):
-    if cmd and cmd[0] == 'opencli':
+    if cmd and cmd[0] in ('opencli', 'ego-browser'):
         raise AssertionError(f'an offline test reached the browser: {" ".join(map(str, cmd[:3]))}')
     return _real_run(cmd, *a, **kw)
 
@@ -374,6 +375,93 @@ class Output(unittest.TestCase):
                 bridge.ob('click', '#x')
         self.assertEqual(cm.exception.code, 'selector_not_found')
         self.assertNotIn('page text', str(cm.exception))
+
+    def ego_answer(self, answer, stderr='', rc=0):
+        """a fake `ego-browser nodejs` run: writes `answer` where _ego.mjs would (the out path is in the script)"""
+        def run(cmd, *a, **kw):
+            self.assertEqual(cmd, ['ego-browser', 'nodejs'])
+            req = json.loads(kw['input'].split('await main(', 1)[1].rsplit(', { taskSpace', 1)[0])
+            with open(req['out'], 'w') as f:
+                f.write(answer if isinstance(answer, str) else json.dumps(answer))
+            self.requests.append(req)
+            return subprocess.CompletedProcess(cmd, rc, stdout='', stderr=stderr)
+        self.requests = []
+        self.cache = tempfile.mkdtemp()
+        return mock.patch.multiple(bridge, EGO=True, BACKEND='ego', _PKG='/opencli', _SWEPT=False, CACHE=self.cache), \
+            mock.patch.object(bridge.subprocess, 'run', side_effect=run)
+
+    def test_ego_answers_like_opencli(self):
+        a, b = self.ego_answer({'ok': True, 'data': 'visible'})
+        with a, b:
+            self.assertEqual(bridge.evaljs('document.visibilityState'), 'visible')
+            bridge.ob('click', '#x', '--nth', 2)
+        self.assertEqual(self.requests[0]['args'], ['eval', 'document.visibilityState'])
+        self.assertEqual(self.requests[1]['args'], ['click', '#x', '--nth', '2'])
+        self.assertTrue(self.requests[0]['state'].endswith('.ego-space.json'))
+
+    def test_ego_failing_exit_is_not_trusted(self):
+        a, b = self.ego_answer({'ok': True, 'data': 'Pressed: Enter'}, rc=1)
+        with a, b, self.assertRaises(bridge.BridgeError) as cm:
+            bridge.ob('keys', 'Enter')
+        self.assertEqual(cm.exception.code, 'exit')
+
+    def stale_session(self, name, space_id):
+        state = os.path.join(self.cache, f'{name}.ego-space.json')
+        with open(state, 'w') as f:
+            json.dump({'spaceId': space_id}, f)
+        old = __import__('time').time() - bridge.IDLE_SECONDS - 60
+        os.utime(state, (old, old))
+        return state
+
+    def test_ego_idle_sessions_are_closed_once_per_command(self):
+        a, b = self.ego_answer({'ok': True, 'data': 'closed'})
+        with a, b:
+            state = self.stale_session('old-session', 41)
+            bridge.ob('get', 'url')
+            bridge.ob('get', 'url')
+        self.assertEqual([r['args'] for r in self.requests], [['close-space', '41'], ['get', 'url'], ['get', 'url']])
+        self.assertFalse(os.path.exists(state))
+
+    def test_ego_busy_session_is_never_closed(self):
+        import fcntl
+        a, b = self.ego_answer({'ok': True, 'data': 'closed'})
+        with a, b:
+            state = self.stale_session('busy', 42)
+            with open(os.path.join(self.cache, 'busy.lock'), 'a+') as held:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)  # that session is running a command
+                bridge.ob('get', 'url')
+        self.assertEqual([r['args'] for r in self.requests], [['get', 'url']])
+        self.assertTrue(os.path.exists(state))
+
+    def test_ego_errors_keep_only_the_code(self):
+        a, b = self.ego_answer({'ok': False, 'error': {'code': 'selector_not_found', 'message': 'page text: me@x.com'}})
+        with a, b, self.assertRaises(bridge.BridgeError) as cm:
+            bridge.ob('click', '#x')
+        self.assertEqual(cm.exception.code, 'selector_not_found')
+        self.assertNotIn('page text', str(cm.exception))
+
+    def test_ego_refusal_before_the_script_ran(self):
+        a, b = self.ego_answer('', stderr='EGO_PROFILE_MISMATCH: page text me@x.com', rc=1)
+        with a, b, self.assertRaises(bridge.BridgeError) as cm:
+            bridge.ob('get', 'url')
+        self.assertEqual(cm.exception.code, 'EGO_PROFILE_MISMATCH')
+        self.assertNotIn('me@x.com', str(cm.exception))
+
+    def test_ego_download_must_match_and_be_the_right_type(self):
+        folder = tempfile.mkdtemp()
+        png = os.path.join(folder, 'a.png')
+        with open(png, 'wb') as f:
+            f.write(b'\x89PNG\r\n\x1a\n' + b'0' * 8)
+        a, b = self.ego_answer({'ok': True, 'data': {'filename': png, 'suggested': 'other-name.png', 'state': 'complete'}})
+        with a, b, self.assertRaises(bridge.ToolError):
+            bridge.click_download('.item', 0, 'abc12345', ('png',))
+        self.assertFalse(os.path.exists(png))  # an unexpected download is not left behind
+        with open(png, 'wb') as f:
+            f.write(b'\x89PNG\r\n\x1a\n' + b'0' * 8)
+        a, b = self.ego_answer({'ok': True, 'data': {'filename': png, 'suggested': 'abc12345-x.png', 'state': 'complete'}})
+        with a, b:
+            self.assertEqual(bridge.click_download('.item', 0, 'abc12345', ('png',)), png)
+        self.assertEqual(self.requests[0]['args'][:2], ['click-download', '.item'])
 
     def test_opencli_envelope_with_update_notice(self):
         env = bridge._envelope('{"ok":true,"data":"visible"}\n\n  Update available: v2.0.0 -> v2.0.3\n')
